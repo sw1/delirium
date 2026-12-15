@@ -4,10 +4,10 @@ pacman::p_load(tidymodels,tidyverse,doParallel,vip,icd.data,ranger,glue)
 # labeled notes only for parameter cross validation
 
 if (Sys.info()['login'] == 'sw1'){
-  path <- 'D:\\Dropbox\\embeddings\\delirium'
+  path <- 'D:\\research\\embeddings\\delirium'
 }
 if (Sys.info()['login'] == 'swolosz1'){
-  path <- 'C:\\Users\\swolosz1\\Dropbox\\embeddings\\delirium'
+  path <- 'C:\\Users\\swolosz1\\research\\embeddings\\delirium'
 }
 source(file.path(path,'code','fxns.R'))
 

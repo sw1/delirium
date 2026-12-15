@@ -3,10 +3,10 @@ pacman::p_load(tidyverse,textstem,tidytext,lubridate,icd.data)
 # script to process all_icd_codes.csv file to create a table of icd codes
 
 if (Sys.info()['login'] == 'sw1'){
-  path <- 'D:\\Dropbox\\embeddings\\delirium'
+  path <- 'D:\\Research\\embeddings\\delirium'
 }
 if (Sys.info()['login'] == 'swolosz1'){
-  path <- 'C:\\Users\\swolosz1\\Dropbox\\embeddings\\delirium'
+  path <- 'C:\\Users\\swolosz1\\Research\\embeddings\\delirium'
 }
 source(file.path(path,'code','fxns.R'))
 

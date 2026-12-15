@@ -4,10 +4,10 @@ pacman::p_load(tidyverse,textstem,tidytext,lubridate,tm,glue)
 # types of characters etc.
 
 if (Sys.info()['login'] == 'sw1'){
-  path <- 'D:\\Dropbox\\embeddings\\delirium'
+  path <- 'D:\\research\\embeddings\\delirium'
 }
 if (Sys.info()['login'] == 'swolosz1'){
-  path <- 'C:\\Users\\swolosz1\\Dropbox\\embeddings\\delirium'
+  path <- 'C:\\Users\\swolosz1\\research\\embeddings\\delirium'
 }
 source(file.path(path,'code','fxns.R'))
 

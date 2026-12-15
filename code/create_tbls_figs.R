@@ -2,10 +2,10 @@ pacman::p_load(tidyverse,glue,gtsummary,flextable,icd.data,tidymodels,
                rpart,rpart.plot,officer,gridExtra,grid,ggrepel)
 
 if (Sys.info()['login'] == 'sw1'){
-  path <- 'D:\\Dropbox\\embeddings\\delirium'
+  path <- 'D:\\research\\embeddings\\delirium'
 }
 if (Sys.info()['login'] == 'swolosz1'){
-  path <- 'C:\\Users\\swolosz1\\Dropbox\\embeddings\\delirium'
+  path <- 'C:\\Users\\swolosz1\\research\\embeddings\\delirium'
 }
 source(file.path(path,'code','fxns.R'))
 
@@ -54,34 +54,52 @@ read_csv(file.path(path,'res','15_lasso_results.csv.gz')) %>%
   
 
 # generate data summary table
-tbl1 <- read_rds(file.path(path,'data_out','03_tbl_final.rds')) %>% 
-  mutate(sex=if_else(sex==0,'female','male'),
-         label=case_when(
-           is.na(label) ~ 'Unlabeled',
-           label == 1 ~ 'Label: 1',
-           label == 0 ~ 'Label: 0',
-           TRUE ~ NA),
+tbl1 <- read_rds(file.path(path, 'data_out', '03_tbl_final.rds')) %>%
+  mutate(sex     = if_else(sex == 0, 'Female', 'Male'),
+         label   = factor(case_when(label == 0   ~ 'Delirium absent (0)',
+                                    label == 1   ~ 'Delirium present (1)',
+                                    is.na(label) ~ 'Unlabeled'),
+                          levels = c('Delirium absent (0)', 'Delirium present (1)', 'Unlabeled')),
+         service = recode(service, orthopaedics = 'orthopedics', plastic = 'plastic surgery') %>%
+           str_to_sentence() %>%
+           fct_relevel('Other', after = Inf),
+         los           = as.numeric(los),
          num_allergies = round(num_allergies),
-         len_pmhx = round(len_pmhx)) %>%
-  select(label,service,sex,age,los,num_meds,num_allergies,len_pmhx) %>%
-  tbl_summary(by=label,
-              statistic=list(all_continuous() ~ '{mean} ({sd})',       
-                             all_categorical() ~ '{n} ({p}%)'),   
-              digits=all_continuous() ~ 1,                             
-              type=all_categorical() ~ 'categorical',                
-              label=list(                                           
-                label ~ 'Label', 
-                age ~ 'Age (Years)',
-                sex ~ 'Sex',
-                los ~ 'Length of Stay (Days)',
-                service ~ 'Service',
-                num_meds ~ 'Medications on Admission (Count)',
-                num_allergies ~ 'Allergies on Admission (Count)',
-                len_pmhx ~ 'Length of Past Medical History (Characters)'),
-              missing_text="Missing") %>%
-  add_p(age ~ 'kruskal.test') %>%
-  as_gt() %>%
-  gt::gtsave(file.path(path,'tbls','demo_tbl.docx'))
+         len_pmhx      = round(len_pmhx)) %>%
+  select(label, service, sex, age, los, num_meds, num_allergies, len_pmhx) %>%
+  tbl_summary(by = label,
+              statistic = list(all_continuous()  ~ '{mean} ± {sd}',
+                               all_categorical() ~ '{n} ({p}%)'),
+              digits = list(all_continuous()  ~ 1,
+                            all_categorical() ~ c(0, 1)),
+              type = all_categorical() ~ 'categorical',
+              label = list(service       ~ 'Admitting service',
+                           sex           ~ 'Sex',
+                           age           ~ 'Age, yr',
+                           los           ~ 'Length of stay, days',
+                           num_meds      ~ 'Medications on admission, n',
+                           num_allergies ~ 'Allergies on admission, n',
+                           len_pmhx      ~ 'Length of past medical history, characters'),
+              missing_text = 'Missing') %>%
+  add_p(test = list(all_continuous()  ~ 'kruskal.test',
+                    all_categorical() ~ 'chisq.test.no.correct'),
+        pvalue_fun = ~ style_pvalue(.x, digits = 3)) %>%
+  modify_header(label ~ '**Characteristic**') %>%
+  modify_footnote(all_stat_cols() ~ 'n (%); mean ± SD') %>%
+  bold_labels()
+
+tbl1 %>%
+  modify_header(all_stat_cols() ~ '**{level}**\nN = {n}') %>%   # N on its own line
+  as_flex_table() %>%
+  fontsize(size = 9, part = 'all') %>%
+  padding(padding.top = 1, padding.bottom = 1, part = 'all') %>%
+  width(j = 1,   width = 2.2) %>%     # Characteristic
+  width(j = 2:4, width = 1.15) %>%    # the three groups
+  width(j = 5,   width = 0.75) %>%    # P value
+  set_table_properties(layout = 'fixed') %>%
+  save_as_docx(path = file.path(path, 'tbls', 'demo_tbl.docx'),
+               pr_section = prop_section(page_size = page_size(orient = 'portrait'),
+                                         page_margins = page_mar(left = 1, right = 1)))
 
 # 1. read + wrangle your data
 df <- read_rds(file.path(path, "data_out", "03_tbl_final.rds")) %>%
@@ -612,6 +630,113 @@ read_csv(file.path(path,'to_python','tbl.csv.gz')) %>%
   set_table_properties(layout = "autofit") %>%
   save_as_docx(path=file.path(path,'tbls','pseudolabs.docx'))
 
+
+
+
+tbl   <- read_csv(file.path(path, 'to_python', 'tbl.csv.gz'))
+train <- tbl %>% filter(set == 'train')
+
+# training expert labels (part of every pseudo-label training set)
+n_exp   <- sum(train$label != -1)
+n_exp_1 <- sum(train$label == 1)
+
+pseudo <- train %>%
+  filter(label == -1) %>%
+  select(matches('^label_pseudo_th[0-9]+_fr100$')) %>%
+  pivot_longer(everything(), values_to = 'lab') %>%
+  mutate(th = parse_number(str_extract(name, 'th[0-9]+'))) %>%
+  count(th, lab) %>%
+  pivot_wider(names_from = lab, values_from = n, values_fill = 0) %>%
+  transmute(th,
+            unl = `-1`, n0 = `0`, n1 = `1`,
+            inc = 100 * (n1 + n_exp_1) / (n0 + n1 + n_exp)) %>%
+  arrange(desc(th)) %>%
+  mutate(set = glue('Pseudo-labels, {th}% threshold'))
+
+# ICD model trains on ICD labels for every training summary, expert-reviewed included
+icd <- train %>%
+  summarize(unl = sum(label == -1 & label_icd == -1),
+            n0  = sum(label == -1 & label_icd == 0),
+            n1  = sum(label == -1 & label_icd == 1),
+            inc = 100 * sum(label_icd == 1) / sum(label_icd != -1)) %>%
+  mutate(set = 'ICD-based labels')
+
+tbl2 <- bind_rows(pseudo, icd) %>%
+  transmute(`Label set`             = set,
+            `Unlabeled, n`          = scales::comma(unl),
+            `No delirium (0), n`    = scales::comma(n0),
+            `Delirium (1), n`       = scales::comma(n1),
+            `Delirium incidence, %` = sprintf('%.1f', inc))
+
+tbl2 %>%
+  flextable() %>%
+  autofit() %>%
+  flextable::align(j = 2:5, align = 'center', part = 'all') %>%
+  bold(part = 'header') %>%
+  fontsize(size = 9, part = 'body') %>%
+  fontsize(size = 10, part = 'header') %>%
+  set_table_properties(layout = 'autofit') %>%
+  save_as_docx(path = file.path(path, 'tbls', 'labelsets.docx'))
+
+
+
+
+tbl2 <- read_csv(file.path(path,'to_python','tbl.csv.gz')) %>%
+  left_join(read_csv(file.path(path,'data_out','02a_icd_tbl_pub.csv')),
+            by='id') %>%
+  filter(set == 'train',
+         label == -1) %>%
+  select(contains('full'),contains('pseudo'),
+         label_pub_icd,label_icd,label_fullexpert_fr100) %>%
+  pivot_longer(everything(),values_to = 'label') %>%
+  group_by(name,label) %>%
+  reframe(n=n())
+
+tbl2 %>%
+  mutate(label=if_else(is.na(label),-1,label)) %>%
+  mutate(fr=factor(str_extract(name,'fr[0-9]+') %>% parse_number()),
+         th=str_extract(name,'th[0-9]+') %>% parse_number(),
+         th=if_else(is.na(th),0,th),
+         label=factor(if_else(label == -1,'Unlabeled',as.character(label)),
+                      levels=c('Unlabeled','1','0'),ordered=TRUE),
+         set=case_when(
+           str_detect(name,'fullexpert') ~ 'liberal',
+           str_detect(name,'pseudo') ~ 'pseudo',
+           name == 'label_icd' ~ 'icd',
+           name == 'label_pub_icd' ~ 'icd*'
+           )) %>%
+  print(n=Inf) %>%
+  select(-name) %>% 
+  filter(set == 'pseudo' | str_detect(set,'icd'),
+         fr == '100' | is.na(fr)) %>%
+  pivot_wider(names_from=label,values_from=n) %>%
+  select(-`0`,-Unlabeled) %>%
+  mutate(`1`=if_else(
+         set == 'pseudo',(`1` + 4727)/153088,
+         `1`/153088),
+         th=factor(case_when(
+           set == 'pseudo' ~ paste0('Pseudo ',as.character(th)),
+           set == 'icd' ~ 'ICD',
+           set == 'icd*' ~ 'ICD*' 
+         ),levels=rev(c('Pseudo 60','Pseudo 70','Pseudo 80','Pseudo 90',
+                        'ICD','ICD*')),ordered=TRUE),
+         `1`=round(`1`,2)) %>%
+  arrange(desc(th)) %>%
+  select(-fr,
+         -set,
+         'Incid..'=`1`,
+         'Thres.'=th) %>%
+  flextable() %>%
+  autofit() %>%
+  flextable::align(align='center',j=1:2,part='all') %>%
+  fontsize(size=9,part='body') %>%
+  fontsize(i=1,size=11,part='header') %>%
+  add_footer_lines(
+    glue('Incidence of delirium by label type.')) %>%
+  set_table_properties(layout = "autofit") %>%
+  save_as_docx(path=file.path(path,'tbls','pseudolabs_icd.docx'))
+
+
 tbl <- read_csv(file.path(path,'to_python','tbl.csv.gz')) %>%
   filter(set == 'train',
          label != -1) %>%
@@ -650,6 +775,62 @@ tbl <- read_csv(file.path(path,'to_python','tbl.csv.gz')) %>%
   set_table_properties(layout = "autofit") %>%
   save_as_docx(path=file.path(path,'tbls','pseudolabs_fr.docx'))
 
+
+
+
+
+tbl <- read_csv(file.path(path, 'to_python', 'tbl.csv.gz'))
+
+exp_train <- tbl %>%
+  filter(set == 'train', label != -1) %>%
+  select(id, label,
+         matches('^label_fullexpert_fr[0-9]+$'),
+         matches('^label_pseudo_th90_fr[0-9]+$'))
+
+tbl3 <- exp_train %>%
+  pivot_longer(-c(id, label), values_to = 'lab') %>%
+  mutate(fr  = parse_number(str_extract(name, 'fr[0-9]+')),
+         set = if_else(str_detect(name, 'fullexpert'), 'liberal', 'pseudo')) %>%
+  group_by(fr) %>%
+  summarize(n_kept = sum(set == 'liberal' & lab != -1),
+            lib_0  = sum(set == 'liberal' & lab == 0),
+            lib_1  = sum(set == 'liberal' & lab == 1),
+            ps_0   = sum(set == 'pseudo'  & lab == 0),
+            ps_1   = sum(set == 'pseudo'  & lab == 1),
+            ps_unl = sum(set == 'pseudo'  & lab == -1),
+            err_01 = sum(set == 'pseudo'  & label == 0 & lab == 1),
+            err_10 = sum(set == 'pseudo'  & label == 1 & lab == 0),
+            .groups = 'drop') %>%
+  arrange(desc(fr))
+
+# sanity checks: every expert summary accounted for in each pseudo set
+stopifnot(all(tbl3$ps_0 + tbl3$ps_1 + tbl3$ps_unl == nrow(exp_train)),
+          all(tbl3$lib_0 + tbl3$lib_1 == tbl3$n_kept))
+print(tbl3)
+
+lab1 <- 'Expert labels retained, % (n)'
+
+stopifnot(all(tbl3$ps_unl == 0))   # every expert-labeled summary received a label; stated in the legend
+
+tbl3 %>%
+  transmute(!!lab1 := glue('{fr} ({scales::comma(n_kept)})'),
+            across(c(lib_0, lib_1, ps_0, ps_1, err_01, err_10), scales::comma)) %>%
+  flextable() %>%
+  set_header_labels(lib_0 = '0', lib_1 = '1', ps_0 = '0', ps_1 = '1',
+                    err_01 = 'Expert 0, pseudo 1', err_10 = 'Expert 1, pseudo 0') %>%
+  add_header_row(top = TRUE,
+                 values = c(lab1, 'Liberal expert labels', 'Pseudo-labels, 90% threshold',
+                            'Disagreement with expert label'),
+                 colwidths = c(1, 2, 2, 2)) %>%            # pseudo-label spanner now covers 2 columns
+  merge_v(j = 1, part = 'header') %>%
+  flextable::align(align = 'center', part = 'all') %>%
+  flextable::align(j = 1, align = 'left', part = 'all') %>%
+  bold(part = 'header') %>%
+  fontsize(size = 9, part = 'body') %>%
+  fontsize(size = 10, part = 'header') %>%
+  width(j = 1, width = 1.3) %>% width(j = 2:5, width = 0.6) %>% width(j = 6:7, width = 1.1) %>%
+  set_table_properties(layout = 'fixed') %>%
+  save_as_docx(path = file.path(path, 'tbls', 'fractions.docx'))
 
 
 llm_res <- read_csv(file.path(path,'from_python','run_cw_0.csv'))
@@ -1180,6 +1361,8 @@ feats %>%
 feats <- read_rds(file.path(path,'data_out','09_alldat_preprocessed_for_pred.rds')) %>%
   filter(id %in% tbl$id)
 
+
+
 tbl <- read_csv(file.path(path,'to_python','tbl.csv.gz')) %>%
   filter(label == -1) %>%
   select(id,hpi_hc,contains('pseudo')) %>%
@@ -1244,3 +1427,382 @@ feats %>%
   arrange(desc(value)) %>%
   filter(value > 0) %>%
   print(n=Inf)
+
+
+chk <- read_rds(file.path(path, 'data_out', 'keyword_free_check.rds'))
+
+# make sure this is the strict (text + term-count feature) definition
+stopifnot(chk %>% filter(fr == 35, kw == 'no keyword') %>% pull(n_del) == 117)
+
+# proportion with exact binomial 95% CI, e.g. "0.66 (0.56 to 0.74)"
+ci_txt <- function(x, n) {
+  map2_chr(x, n, \(a, b) {
+    ci <- binom.test(a, b)$conf.int
+    sprintf('%.2f (%.2f to %.2f)', a / b, ci[1], ci[2])
+  })
+}
+
+tbl10 <- chk %>%
+  arrange(desc(fr), kw) %>%
+  transmute(fr      = as.character(fr),
+            kw      = if_else(kw == 'keyword', 'Present', 'Absent'),
+            n       = scales::comma(n_omitted),
+            del_n   = as.character(glue('{scales::comma(tp)}/{scales::comma(tp + fn)}')),
+            sens    = ci_txt(tp, tp + fn),
+            nodel_n = as.character(glue('{scales::comma(tn)}/{scales::comma(tn + fp)}')),
+            spec    = ci_txt(tn, tn + fp))
+
+print(tbl10)   # 35% / Absent should read 77/117, 0.66 (0.56 to 0.74)
+
+tbl10 %>%
+  flextable() %>%
+  set_header_labels(fr      = 'Expert labels, %',
+                    kw      = 'Screening terms',
+                    n       = 'Hidden, n',
+                    del_n   = 'Recovered, n/N',
+                    sens    = 'Sensitivity (95% CI)',
+                    nodel_n = 'Correct, n/N',
+                    spec    = 'Specificity (95% CI)') %>%
+  add_header_row(top = TRUE,
+                 values = c('Expert labels, %', 'Screening terms', 'Hidden, n',
+                            'Delirium', 'No delirium'),
+                 colwidths = c(1, 1, 1, 2, 2)) %>%
+  merge_v(j = 1:3, part = 'header') %>%
+  merge_v(j = 1, part = 'body') %>%
+  flextable::align(align = 'center', part = 'all') %>%
+  valign(j = 1, valign = 'center', part = 'body') %>%
+  bold(part = 'header') %>%
+  fontsize(size = 9, part = 'body') %>%
+  fontsize(size = 10, part = 'header') %>%
+  hline(i = seq(2, nrow(tbl10) - 2, by = 2),
+        border = officer::fp_border(color = 'grey70', width = 0.5)) %>%
+  fix_border_issues() %>%
+  autofit() %>%
+  set_table_properties(layout = 'autofit') %>%
+  save_as_docx(path = file.path(path, 'tbls', 'keyword_free.docx'))
+
+
+# figure2_appx_table5_ci.R
+# Rebuilds Figure 2 (figs/lf_res_final.png) and Appendix Table 5, formerly Appendix Table 4 (tbls/lf.docx),
+# from the saved per-note testing predictions (from_python/heldout_preds_final.csv.gz) instead of
+# run_cw_final_results.csv.gz, with bootstrap 95% CIs (error bars in the figure, a CI column in the table).
+# Replaces create_tbls_figs.R lines 742-845 (Figure 2) and 926-991 (lf.docx). Writes to new file names
+# (lf_res_final_ci.png, lf_ci.docx) so the originals are kept.
+# The bootstrap uses the same seed and resampling as create_ci.R, so the CIs match the text.
+# Testing predictions are on the full expert testing set; ICD metrics drop label_icd == -1, as heldout_icd
+# does in lf_functions.py, so both sets come from the same predictions.
+
+pl_a <- 1   # Panel A: 1 = finetuning only, as reported in the text. The original panel A used 2 (FT+PT) for pseudo-labels.
+
+# testing-set labels in the order read_data() reads them (file order of heldout_expert rows)
+test_lab <- read_csv(file.path(path,'to_python','tbl.csv.gz')) %>%
+  filter(set == 'heldout_expert') %>%
+  mutate(idx=row_number() - 1) %>%   # python indices start at 0
+  select(idx,label,label_icd)
+
+preds <- read_csv(file.path(path,'from_python','heldout_preds_final.csv.gz')) %>%
+  left_join(test_lab,by='idx')
+
+# saved labels must match the expert labels in tbl.csv.gz, row for row
+stopifnot(all(preds$labels == preds$label))
+
+# stratified bootstrap for balanced accuracy and F1 (same draws as create_ci.R: seed 2024, 2000 resamples)
+boot_stats <- function(y,yhat,B=2000,seed=2024){
+  stat <- function(i){
+    tp <- sum(y[i] == 1 & yhat[i] == 1); fn <- sum(y[i] == 1 & yhat[i] == 0)
+    tn <- sum(y[i] == 0 & yhat[i] == 0); fp <- sum(y[i] == 0 & yhat[i] == 1)
+    c(b_accuracy=(tp/(tp + fn) + tn/(tn + fp))/2,
+      f1=2*tp/(2*tp + fp + fn))
+  }
+  set.seed(seed)
+  idx <- split(seq_along(y),y)
+  bt <- replicate(B,stat(unlist(lapply(idx,\(j) j[sample.int(length(j),replace=TRUE)]))))
+  tibble(b_acc_lo=quantile(bt['b_accuracy',],0.025),
+         b_acc_hi=quantile(bt['b_accuracy',],0.975),
+         f1_lo=quantile(bt['f1',],0.025),
+         f1_hi=quantile(bt['f1',],0.975))
+}
+
+run_metrics <- function(d,truth){
+  y <- d[[truth]]
+  yhat <- d$pred
+  tp <- sum(y == 1 & yhat == 1); fn <- sum(y == 1 & yhat == 0)
+  tn <- sum(y == 0 & yhat == 0); fp <- sum(y == 0 & yhat == 1)
+  tibble(accuracy=(tp + tn)/length(y),
+         b_accuracy=(tp/(tp + fn) + tn/(tn + fp))/2,
+         auc=roc_auc_vec(factor(y,levels=c(1,0)),d$p1),
+         precision=tp/(tp + fp),
+         recall=tp/(tp + fn),
+         spec=tn/(tn + fp),
+         f1=2*tp/(2*tp + fp + fn),
+         prop_pred_positive=mean(yhat),
+         prop_true_positive=mean(y)) %>%
+    bind_cols(boot_stats(y,yhat))
+}
+
+# per-run metrics against expert and ICD-based labels (same columns as run_cw_final_results.csv.gz)
+lf_res <- preds %>%
+  group_by(run) %>%
+  group_modify(~ bind_rows(expert=run_metrics(.x,'label'),
+                           icd=run_metrics(filter(.x,label_icd != -1),'label_icd'),
+                           .id='set')) %>%
+  ungroup() %>%
+  mutate(fkw=as.integer(str_match(run,'fkw(\\d+)')[,2]),
+         th=as.integer(str_match(run,'_th(\\d+)')[,2]),
+         fr=as.integer(str_match(run,'_fr(\\d+)')[,2]),
+         pl=as.integer(str_match(run,'_pl(\\d+)')[,2]),
+         lr=as.numeric(str_match(run,'_lr([^_]+)')[,2]),
+         wd=as.numeric(str_match(run,'_wd([^_]+)')[,2]),
+         nb=as.integer(str_match(run,'_nb(\\d+)')[,2]),
+         cw=as.integer(str_match(run,'_cw(\\d+)')[,2]),
+         lab=str_match(run,'_lab(\\w+)$')[,2]) %>%
+  filter(lab %in% c('pseudo','full','only'))
+
+write_csv(lf_res,file.path(path,'res','lf_res_from_preds.csv.gz'))
+
+# check: headline model should read 0.79 (0.75 to 0.83) balanced accuracy and 0.86 (0.84 to 0.88) F1
+lf_res %>%
+  filter(lab == 'pseudo',set == 'expert',fkw == 1,th == 90,fr == 100,pl == 1,cw == 5) %>%
+  select(b_accuracy,b_acc_lo,b_acc_hi,f1,f1_lo,f1_hi,auc)
+
+# ---------------------------------------------------------------- Figure 2
+baseline <- read_csv(file.path(path,'res','15_lasso_results.csv.gz')) %>%
+  filter(!is.na(b_acc),
+         fraction == 100 | is.na(fraction)) %>%
+  mutate(lab=case_when(
+    label == 'fullexpert' ~ 'Liberal',
+    label == 'onlyexpert' ~ 'Strict',
+    label == 'icd' ~ 'ICD',
+    label == 'pseudo' ~ 'Pseudo'
+  )) %>%
+  arrange(label,desc(b_acc),desc(f1)) %>%
+  group_by(label) %>%
+  slice_head(n=1) %>%
+  ungroup() %>%
+  filter(label != 'icd') %>%
+  select(b_accuracy=b_acc,
+         f1,
+         lab) %>%
+  mutate(set = 'Baseline Model')   # no CIs for the comparator, as stated in Statistical Analysis
+
+llm1 <-
+  lf_res %>%
+  mutate(lab=case_when(
+    lab == 'full' ~ 'Liberal',
+    lab == 'only' ~ 'Strict',
+    lab == 'pseudo' ~ 'Pseudo',
+  ),set=case_when(
+    set == 'expert' ~ 'Expert Labels',
+    set == 'icd' ~ 'ICD Labels'
+  )) %>%
+  filter(fr == 100,
+         th == 90 | lab != 'Pseudo',
+         cw == 5,
+         fkw == 1,
+         pl == pl_a) %>%
+  bind_rows(baseline) %>%
+  ggplot(aes(f1,b_accuracy,color=lab,shape=set)) +
+  geom_linerange(aes(ymin=b_acc_lo,ymax=b_acc_hi),alpha=0.6,linewidth=0.6,na.rm=TRUE) +
+  geom_linerange(aes(xmin=f1_lo,xmax=f1_hi),alpha=0.6,linewidth=0.6,na.rm=TRUE) +
+  geom_point(alpha=0.8,size=4) +
+  theme_classic() +
+  theme(aspect.ratio = 1,
+        legend.position = 'bottom',
+        legend.box='Vertical',
+        legend.spacing.x=unit(0.0,'cm'),
+        plot.margin = unit(c(1, 1, 1, -5),"cm"),
+        legend.spacing.y=unit(-0.2,'cm'),
+        panel.border = element_rect(color='black',fill=NA,linewidth=0.5),
+        plot.title = element_text(face = "plain", size = 10),
+        panel.grid.major = element_line(color = "grey80", linewidth = 0.5)) +
+  scale_color_brewer(type='qual',palette='Set1') +
+  scale_shape_manual(values=c(3,16,17)) +
+  coord_cartesian(xlim=c(0,1),ylim=c(0.4,1)) +   # coord_cartesian, not xlim/ylim, so error bars are not dropped
+  labs(color='',shape='',
+       x='F1',y='Balanced Accuracy',
+       title='')
+
+llm2 <-
+  lf_res %>%
+  mutate(lab=case_when(
+    lab == 'full' ~ 'Liberal',
+    lab == 'only' ~ 'Strict',
+    lab == 'pseudo' ~ 'Pseudo'
+  )) %>%
+  filter(th == 90 | lab != 'Pseudo',
+         cw == 5,
+         fkw == 1,
+         pl == 1,
+         set == 'expert',
+         lab != 'Strict') %>%
+  mutate(fr=as.factor(fr)) %>%
+  ggplot(aes(f1,b_accuracy,color=lab)) +
+  geom_linerange(aes(ymin=b_acc_lo,ymax=b_acc_hi),alpha=0.6,linewidth=0.6) +
+  geom_linerange(aes(xmin=f1_lo,xmax=f1_hi),alpha=0.6,linewidth=0.6) +
+  geom_point(alpha=0.8,size=3) +
+  theme_classic() +
+  theme(aspect.ratio = 1,
+        legend.position = 'none',
+        legend.box='Vertical',
+        plot.margin = unit(c(1, 1, 1, -5),"cm"),
+        legend.spacing.x=unit(0.0,'cm'),
+        legend.spacing.y=unit(-0.2,'cm'),
+        panel.border = element_rect(color='black',fill=NA,linewidth=0.5),
+        plot.title = element_text(face = "plain", size = 10),
+        panel.grid.major = element_line(color = "grey80", linewidth = 0.5)) +
+  scale_color_brewer(type='qual',palette='Set1') +
+  facet_wrap(~fr) +
+  coord_cartesian(xlim=c(.7,1),ylim=c(.7,1)) +
+  labs(color='',shape='',
+       x='F1',y='Balanced Accuracy',
+       title='Fraction of Expert Labels for ST (%)')
+
+fig <- grid.arrange(llm1,llm2,ncol=2,bottom='',
+                    widths=c(1,.5))
+ggsave(plot = fig,
+       file.path(path,'figs','lf_res_final_ci.png'),width=10,height=5,dpi = 300)
+
+# ---------------------------------------------------------------- Appendix Table 5 (lf.docx)
+border_style <- officer::fp_border(color='black', width=1)
+lf_res %>%
+  mutate(bacc_ci=sprintf('%.2f\n(%.2f to %.2f)',b_accuracy,b_acc_lo,b_acc_hi)) %>%   # line break keeps the column narrow
+  mutate(th=as.integer(th),
+         fr=as.integer(fr),
+         nb=as.integer(nb),
+         cw=as.integer(cw),
+         across(where(is.double) & ! lr, ~num(.x, digits = 2)),
+         prop_pred_positive =num(prop_pred_positive *100,label='%'),
+         prop_true_positive =num(prop_true_positive *100,label='%'),
+         fkw=case_when(
+           fkw == 1 ~ 'True',
+           fkw == 0 ~ 'False'
+         ),
+         pl=case_when(
+           pl == 1 ~ 'FT',
+           pl == 2 ~ 'FT+PT',
+           pl == 3 ~ 'FT+PT+T'
+         ),
+         set=case_when(
+           set == 'icd' ~ 'ICD',
+           set == 'expert' ~ 'Exp'
+         ),
+         lab=case_when(
+           lab == 'full' ~ 'Liberal',
+           lab == 'only' ~ 'Strict',
+           lab == 'pseudo' ~ 'Pseudo'
+         ),
+         lr=scientific(lr, digits = 2)) %>%
+  mutate(lab=factor(lab,levels=c('Pseudo','Liberal','Strict'),ordered=TRUE),
+         set=factor(set,levels=c('Exp','ICD'),ordered=TRUE),
+         th=if_else(lab == 'Pseudo',as.character(th),'')) %>%
+  arrange(lab,set,desc(fkw),pl,desc(b_accuracy)) %>%
+  select('Lab.'=lab,
+         'Set'=set,
+         'Filt. Kw.'=fkw,
+         'Thres.'=th,
+         'Frac.'=fr,
+         'PL'=pl,
+         'L.Rate'=lr,
+         'Wt.Dec.'=wd,
+         'Ef.Batch'=nb,
+         'Class Wt.'=cw,
+         'Acc.'=accuracy,
+         'Bal. Acc. (95% CI)'=bacc_ci,
+         'AUC'=auc,
+         'Prec.'=precision,
+         'Rec.'=recall ,
+         'Spec.'=spec,
+         'F1'=f1,
+         'Pred.1(%)'=prop_pred_positive,
+         'True.1(%)'=prop_true_positive) %>%
+  filter(`Thres.` %in% c('90',''),
+         `Class Wt.` %in% c(5,50,100)) %>%
+  flextable() %>%
+  autofit() %>%
+  flextable::align(align='center',j=1:19,part='all') %>%
+  fontsize(size=7,part='body') %>%
+  fontsize(i=1,size=8,part='header') %>%
+  set_table_properties(layout = "autofit") %>%
+  save_as_docx(path = file.path(path, 'tbls', 'lf_ci.docx'),
+               pr_section = prop_section(
+                 page_size = page_size(orient = "landscape"),
+                 type = "continuous"
+               ))
+
+
+
+
+
+
+
+# appx_figure7_ci.R
+# Rebuilds Appendix Figure 7 (figs/th_fpr_fnr_th.png.png) with bootstrap 95% CIs from data_out/ci_test.rds
+# (written by revision_analyses.R, section 1: expert testing labels, fkw == 1, cw == 5, seed 2024, 2000 resamples).
+# Replaces create_tbls_figs.R lines 846-922. Same filters as the original: pseudo-labels, all expert labels,
+# finetuning only. FPR = 1 - specificity and FNR = 1 - sensitivity, so their CIs are the flipped
+# specificity and sensitivity CIs. Writes to a new file name so the original is kept.
+
+
+th_res <- read_rds(file.path(path,'data_out','ci_test.rds')) %>%
+  filter(lab == 'pseudo',
+         fr == 100,
+         pl == 1,
+         th %in% c(70,80,90)) %>%
+  select(run,th,metric,estimate,lo,hi) %>%
+  pivot_wider(names_from=metric,values_from=c(estimate,lo,hi)) %>%
+  mutate(FPR=1 - estimate_spec,
+         FPR_lo=1 - hi_spec,
+         FPR_hi=1 - lo_spec,
+         FNR=1 - estimate_sens,
+         FNR_lo=1 - hi_sens,
+         FNR_hi=1 - lo_sens,
+         th=as.factor(th))
+
+# one model per threshold
+stopifnot(nrow(th_res) == 3)
+th_res %>% select(th,estimate_bacc,lo_bacc,hi_bacc,estimate_f1,lo_f1,hi_f1,FPR,FNR)
+
+fig_th1 <- th_res %>%
+  ggplot(aes(estimate_f1,estimate_bacc,color=th)) +
+  geom_linerange(aes(ymin=lo_bacc,ymax=hi_bacc),alpha=0.6,linewidth=0.6) +
+  geom_linerange(aes(xmin=lo_f1,xmax=hi_f1),alpha=0.6,linewidth=0.6) +
+  geom_point(alpha=0.8,size=4) +
+  theme_classic() +
+  theme(aspect.ratio = 1,
+        legend.position = 'bottom',
+        legend.box='Vertical',
+        legend.spacing.x=unit(0.0,'cm'),
+        plot.margin = unit(c(1, 1, 1, -5),"cm"),
+        legend.spacing.y=unit(-0.2,'cm'),
+        panel.border = element_rect(color='black',fill=NA,linewidth=0.5),
+        plot.title = element_text(face = "plain", size = 10),
+        panel.grid.major = element_line(color = "grey80", linewidth = 0.5)) +
+  coord_cartesian(xlim=c(0.5,1),ylim=c(0.5,1)) +   # coord_cartesian, not xlim/ylim, so error bars are not dropped
+  scale_color_brewer(type='qual',palette='Set1') +
+  labs(x='F1',y='Balanced Accuracy',
+       color='ST Threshold')
+
+fig_th2 <- th_res %>%
+  ggplot(aes(FNR,FPR,color=th)) +
+  geom_linerange(aes(ymin=FPR_lo,ymax=FPR_hi),alpha=0.6,linewidth=0.6) +
+  geom_linerange(aes(xmin=FNR_lo,xmax=FNR_hi),alpha=0.6,linewidth=0.6) +
+  geom_point(alpha=0.8,size=4) +
+  theme_classic() +
+  theme(aspect.ratio = 1,
+        legend.position = 'none',
+        legend.box='Vertical',
+        plot.margin = unit(c(1, 1, 1, -5),"cm"),
+        legend.spacing.x=unit(0.0,'cm'),
+        legend.spacing.y=unit(-0.2,'cm'),
+        panel.border = element_rect(color='black',fill=NA,linewidth=0.5),
+        plot.title = element_text(face = "plain", size = 10),
+        panel.grid.major = element_line(color = "grey80", linewidth = 0.5)) +
+  coord_cartesian(xlim=c(0,0.5),ylim=c(0,0.5)) +
+  scale_color_brewer(type='qual',palette='Set1') +
+  labs(color='ST Threshold')
+
+fig <- grid.arrange(fig_th1,fig_th2,ncol=2,bottom='',
+                    widths=c(1,.5))
+ggsave(plot = fig,
+       file.path(path,'figs','th_fpr_fnr_th_ci.png'),
+       width=10,height=5,dpi = 300)
