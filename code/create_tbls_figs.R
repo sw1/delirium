@@ -53,6 +53,7 @@ read_csv(file.path(path,'res','15_lasso_results.csv.gz')) %>%
   save_as_docx(path=file.path(path,'tbls','lasso.docx'))
   
 
+# >>> TABLE1 START (main-text Table 1; run alone with code/make_main_tables.R)
 # generate data summary table
 tbl1 <- read_rds(file.path(path, 'data_out', '03_tbl_final.rds')) %>%
   mutate(sex     = if_else(sex == 0, 'Female', 'Male'),
@@ -100,6 +101,7 @@ tbl1 %>%
   save_as_docx(path = file.path(path, 'tbls', 'demo_tbl.docx'),
                pr_section = prop_section(page_size = page_size(orient = 'portrait'),
                                          page_margins = page_mar(left = 1, right = 1)))
+# <<< TABLE1 END
 
 # 1. read + wrangle your data
 df <- read_rds(file.path(path, "data_out", "03_tbl_final.rds")) %>%
@@ -633,6 +635,7 @@ read_csv(file.path(path,'to_python','tbl.csv.gz')) %>%
 
 
 
+# >>> TABLE2 START (main-text Table 2; run alone with code/make_main_tables.R)
 tbl   <- read_csv(file.path(path, 'to_python', 'tbl.csv.gz'))
 train <- tbl %>% filter(set == 'train')
 
@@ -677,6 +680,7 @@ tbl2 %>%
   fontsize(size = 10, part = 'header') %>%
   set_table_properties(layout = 'autofit') %>%
   save_as_docx(path = file.path(path, 'tbls', 'labelsets.docx'))
+# <<< TABLE2 END
 
 
 
@@ -779,6 +783,7 @@ tbl <- read_csv(file.path(path,'to_python','tbl.csv.gz')) %>%
 
 
 
+# >>> TABLE3 START (main-text Table 3; run alone with code/make_main_tables.R)
 tbl <- read_csv(file.path(path, 'to_python', 'tbl.csv.gz'))
 
 exp_train <- tbl %>%
@@ -831,6 +836,7 @@ tbl3 %>%
   width(j = 1, width = 1.3) %>% width(j = 2:5, width = 0.6) %>% width(j = 6:7, width = 1.1) %>%
   set_table_properties(layout = 'fixed') %>%
   save_as_docx(path = file.path(path, 'tbls', 'fractions.docx'))
+# <<< TABLE3 END
 
 
 llm_res <- read_csv(file.path(path,'from_python','run_cw_0.csv'))
