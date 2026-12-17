@@ -98,7 +98,9 @@ chk('C Table 2', 'ICD-based incidence %, training', 7.8, pct(tr$label_icd[tr$lab
 chk('C Table 2', 'ICD-based positives, training', 11822, sum(tr$label_icd == 1))
 chk('C Table 2', 'ICD-based denominator, training', 152117, sum(tr$label_icd != -1))
 chk('C Table 2', 'Wagner incidence %, training', 2.8, pct(tr$label_pub_icd == 1), 1)
-chk('C Table 2', 'training summaries without ICD label', 971, sum(tr$label_icd == -1), note = 'open question: why, given the ICD exclusion')
+chk('C Table 2', 'training summaries without ICD label', 971, sum(tr$label_icd == -1), note = 'no ICD codes in the repository: pseudo-labeled, but left out of ICD labels and the 152,117 denominator')
+# where the 971 went: expert-reviewed or not, and their 90% pseudo-label (-1 = never labeled)
+print(tr %>% filter(label_icd == -1) %>% count(expert = label != -1, pseudo90 = label_pseudo_th90_fr100))
 
 # ------------------------------------------------------------------ D. agreement on the common set (Results, Supp: Agreement, Appx Fig 2)
 comps <- tr %>%
